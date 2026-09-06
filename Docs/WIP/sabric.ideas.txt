@@ -13,9 +13,13 @@ Sabric
       - Events all fire after tick
       - Instead of rules, we add subscribers to the events
       - Not necessarily either/or with rules, both might be useful
-- Decouple tick rate and frame rate?
+- Decouple tick rate and frame rate
+  - Designed, not built: see game-loop.md
 - Sabric.UI.Headless?
   - Or at least sketch out a standard shape for file-based-app runners
+  - game-loop.md's layering splits this in two: a server-style runner on
+    Engine alone, and an automation-style one that keeps the UI layer and
+    drives fake input
 - Unit Tests
 * Rotation and AngularVelocity move up to GameObjectBase
 * Mass gets added to AetherObjectBase
