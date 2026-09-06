@@ -20,14 +20,10 @@ internal sealed class EffectController(AetherSpace space, GameEffectBase effect)
     /// millisecond value it was asked to advance by, so there is nothing to convert back and no
     /// rounding question to answer.
     ///
-    /// The enabled check is here rather than left to Aether's own on this controller, so that it
-    /// reads the effect's flag - which is the one anything outside sets - whichever way Aether
-    /// happens to treat its own.
+    /// <see cref="GameEffectBase.Run"/> rather than Update, which is what puts the effect's own
+    /// enabled flag in charge rather than Aether's on this controller - the effect's is the one
+    /// anything outside sets - and is where the timing lives.
     /// </remarks>
     public override void Update(float dt)
-    {
-        if (!this.effect.IsEnabled) return;
-
-        this.effect.Update(this.space.CurrentDelta, this.space.EffectContext);
-    }
+        => this.effect.Run(this.space.CurrentDelta, this.space.EffectContext);
 }

@@ -16,7 +16,7 @@ namespace Sab39.Sabric.Engine;
 /// Position and Velocity are the authoritative copy, which is what lets a detached object still
 /// mean something. A physics implementation loads its own state from them before it steps.
 /// </remarks>
-public abstract class GameObjectBase : IPropertyChange, IChangeNotifier
+public abstract class GameObjectBase : IPropertyChange, IChangeNotifier, IGameObject
 {
     public Guid GameObjectId { get; } = Guid.NewGuid();
 

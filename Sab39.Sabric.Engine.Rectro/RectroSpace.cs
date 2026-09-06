@@ -35,10 +35,9 @@ public abstract class RectroSpace(GameSessionBase session) : GameSpaceBase<Rectr
     {
         this.context.Seconds = delta / 1000f;
 
-        foreach (var effect in Effects)
-        {
-            if (effect.IsEnabled) effect.Update(delta, this.context);
-        }
+        // Run rather than Update: the enabled check and the timing both belong to every engine, so
+        // they live on the effect rather than being rewritten in each engine's loop.
+        foreach (var effect in Effects) effect.Run(delta, this.context);
     }
 
     /// <remarks>

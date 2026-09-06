@@ -15,6 +15,10 @@ Sabric
       - Not necessarily either/or with rules, both might be useful
 - Decouple tick rate and frame rate
   - Designed, not built: see game-loop.md
+- Optimize gravity
+  ? Gravity is O(n^2) and is what the asteroid stream's frame rate dies of.
+    Options written up in gravity-optimization.md; none chosen, and which
+    of them applies depends on an open question about target N.
 - Sabric.UI.Headless?
   - Or at least sketch out a standard shape for file-based-app runners
   - game-loop.md's layering splits this in two: a server-style runner on

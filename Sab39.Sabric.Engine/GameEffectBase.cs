@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Sab39.Sabric.Engine;
 
 /// <summary>
@@ -50,6 +52,109 @@ public abstract class GameEffectBase
     /// effect that the engine is known never to call to throw here.
     /// </remarks>
     public abstract void Update(long delta, IEffectContext context);
+
+    /// <summary>
+    /// Runs this effect for a tick, and times how long it took.
+    /// </summary>
+    /// <remarks>
+    /// What an engine calls, where <see cref="Update"/> is what a game writes. The split is what
+    /// keeps the timing out of every effect: an effect that measured itself would be every effect
+    /// carrying the same block, and an engine that measured them would be every engine carrying it.
+    ///
+    /// The enabled check is here rather than at each call site for the same reason, and it means a
+    /// disabled effect is not timed at all rather than timed as taking nothing - so a window's figure
+    /// is about the effect and not about how much of the window it was switched on for.
+    /// </remarks>
+    public void Run(long delta, IEffectContext context)
+    {
+        if (!IsEnabled) return;
+
+        var started = Stopwatch.GetTimestamp();
+
+        Update(delta, context);
+
+        Record(started, Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>
+    /// Microseconds one <see cref="Update"/> took, averaged over the last completed window. Zero
+    /// until the first one closes.
+    /// </summary>
+    /// <remarks>
+    /// A window rather than an average over the whole run, because what this is read for is whether
+    /// the cost is *changing*: a lifetime average blends the moment being asked about with everything
+    /// before it, so a cost that is climbing reads as lower than it currently is by an amount that
+    /// depends only on how long ago the last reset was.
+    ///
+    /// Five seconds of it, which is far longer than watching a number move needs and is chosen for
+    /// the statistics instead. A browser's clock has millisecond granularity, so a single call
+    /// measures as either nothing or a whole millisecond and a window is only as fine as 1000us over
+    /// the number of calls in it - at half a second of frames that quantum was 26us, which is coarser
+    /// than most of what is worth seeing.
+    /// </remarks>
+    public double MicrosecondsPerUpdate { get; private set; }
+
+    /// <summary>
+    /// How many times <see cref="Update"/> has been timed since the last reset.
+    /// </summary>
+    public long TimedUpdates { get; private set; }
+
+    /// <summary>
+    /// Milliseconds spent in <see cref="Update"/> altogether since the last reset.
+    /// </summary>
+    /// <remarks>
+    /// The pair to <see cref="MicrosecondsPerUpdate"/> and the one that answers a different question:
+    /// what share of the time this effect is actually taking, rather than what one call costs.
+    /// </remarks>
+    public double TotalUpdateMillis => this.updateTimestamps * 1000d / Stopwatch.Frequency;
+
+    /// <inheritdoc cref="MicrosecondsPerUpdate" path="/remarks"/>
+    private static readonly long windowLength = Stopwatch.Frequency * 5;
+
+    private long updateTimestamps;
+    private long windowStarted;
+    private long windowElapsed;
+    private long windowUpdates;
+
+    /// <remarks>
+    /// Both ends rather than the difference, so the window can be closed on a timestamp the caller
+    /// already holds. Asking the clock a third time would cost more than the thing being timed on a
+    /// runtime where a timestamp is an interop call.
+    /// </remarks>
+    private void Record(long started, long finished)
+    {
+        var elapsed = finished - started;
+
+        this.updateTimestamps += elapsed;
+        TimedUpdates++;
+
+        // The first call after a reset, which has no window open to belong to yet.
+        if (this.windowUpdates == 0) this.windowStarted = started;
+
+        this.windowElapsed += elapsed;
+        this.windowUpdates++;
+
+        if (finished - this.windowStarted < windowLength) return;
+
+        MicrosecondsPerUpdate = this.windowElapsed * 1_000_000d / (Stopwatch.Frequency * this.windowUpdates);
+
+        this.windowStarted = finished;
+        this.windowElapsed = 0;
+        this.windowUpdates = 0;
+    }
+
+    /// <summary>
+    /// Forgets the timings, so that they measure from now rather than from the start.
+    /// </summary>
+    public void ResetTimings()
+    {
+        this.updateTimestamps = 0;
+        TimedUpdates = 0;
+
+        this.windowElapsed = 0;
+        this.windowUpdates = 0;
+        MicrosecondsPerUpdate = 0;
+    }
 
     internal void Attach(GameSpaceBase space)
     {

@@ -3,6 +3,22 @@
 @* Watches frames rather than ticks. Under a fixed timestep a tick is a constant, so subscribing to
    the session would say nothing new hundreds of times a second - and everything below is either a
    frame's own business or a session counter that a frame has just finished moving. *@
+@* First, and called out when it slips, because it is the only figure here that says a slowdown is
+   happening. A game drawing less often while the world keeps time is fine; one drawing smoothly
+   while the world runs at a third speed is not; and the frame rate below cannot tell those apart.
+   The ceiling comes with it because a ceiling that has quietly halved its way down is the thing
+   that did it, and inferring that from the tick count is exactly what this is meant to save. *@
+@{
+    var speed = Tracker.Clock.SimulationSpeed;
+}
+<div style="font-weight: @(speed < 0.95f ? "bold" : "normal")">
+    Speed: @((speed * 100).ToString("F0"))% of real time
+    @if (speed < 0.95f)
+    {
+        <text>&mdash; SLOW, @Tracker.Clock.MaxTicksPerAdvance/@Tracker.Clock.TickCeiling ticks</text>
+    }
+</div>
+
 @* Objects, because anything per-pair makes this the number that decides the frame rate, and a
    count that climbs is a despawn that isn't happening rather than a cost that is. *@
 <div>Objects: @Session.CurrentSpace.GameObjects.Count</div>
@@ -38,6 +54,18 @@
    target means ticks are being discarded and the world is running slow, which nothing else here
    distinguishes from simply drawing less often. *@
 <div>TPS: @Tracker.AverageTicksPerSecond.ToString("F1") / @Tracker.Clock.TicksPerSecond.ToString("F0")</div>
+
+@* What one effect costs, and what share of the run it has taken. The first is windowed and the
+   second is not, on purpose: one says whether the cost is moving and the other says whether it
+   matters. A disabled effect is not timed, so its figures hold still rather than decaying. *@
+@foreach (var effect in Session.CurrentSpace.Effects)
+{
+    <div>
+        @(effect.GetType().Name):
+        @effect.MicrosecondsPerUpdate.ToString("F1") us/tick,
+        @effect.TotalUpdateMillis.ToString("F0") ms of @effect.TimedUpdates
+    </div>
+}
 
 @code {
     [Parameter]

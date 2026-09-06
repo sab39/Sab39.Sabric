@@ -27,9 +27,14 @@ public sealed class GameClock(GameSessionBase session)
     /// directly instead of interpolating towards it.
     ///
     /// Milliseconds are integers the whole way down - here, <see cref="GameSpaceBase.Advance"/>, and
-    /// Aether's step - so the available rates are 1000/n Hz. 2ms is 500Hz.
+    /// Aether's step - so the available rates are 1000/n Hz. 4ms is 250Hz.
+    ///
+    /// 250Hz is a compromise, not a resolution. 500Hz was picked for close fast passes and every
+    /// per-tick cost in the game is multiplied by this rate - which bites hardest in a browser, where
+    /// the same code was measured at around 330x what it costs on a JIT, because Blazor WASM runs on
+    /// the Mono interpreter unless a publish AOT-compiles it.
     /// </remarks>
-    public long TickMillis { get; init; } = 2;
+    public long TickMillis { get; init; } = 4;
 
     /// <summary>
     /// The rate <see cref="TickMillis"/> works out to, which is what a measured tick rate is
@@ -38,20 +43,82 @@ public sealed class GameClock(GameSessionBase session)
     public float TicksPerSecond => 1000f / TickMillis;
 
     /// <summary>
-    /// The most ticks one <see cref="Advance"/> will run before discarding what it cannot afford.
+    /// The most ticks one <see cref="Advance"/> may ever run, and what
+    /// <see cref="MaxTicksPerAdvance"/> starts at and recovers towards.
     /// </summary>
     /// <remarks>
-    /// The spiral-of-death guard: without a ceiling, a frame that runs late asks for more ticks,
-    /// which makes the next frame later still. What it costs is that above it the world runs slow
-    /// rather than merely drawing less often - at the defaults, a frame taking longer than 200ms.
+    /// The spiral-of-death guard. Without a ceiling a frame that runs late asks for more ticks, which
+    /// makes the next frame later still: writing F for the frame, T for what a tick really costs and
+    /// R for everything a frame does besides ticking, F = (F/TickMillis)*T + R, so F settles at
+    /// R / (1 - T/TickMillis). That has no positive answer once a tick costs more real time than the
+    /// simulation time it stands for, and the runaway is what this stops.
     ///
-    /// Generous on purpose, because it is not the only guard. A frame worse than this is still
-    /// ordinary jank, and the genuinely structural case - a hidden tab, a sleeping machine - is
-    /// caught much further out by whatever is watching for a gap in real time. Set tight enough to
-    /// bite ordinary slow frames, all a ceiling buys is silent slow motion where catching up would
-    /// have been fine.
+    /// Generous on purpose, because what it buys is absorbing a transient without losing time -
+    /// leftover is discarded rather than carried, so a ceiling that bites during a GC pause throws
+    /// that pause away instead of catching up through it. The cost of that generosity is paid only in
+    /// the runaway case, which is what the adapting is for.
+    ///
+    /// A power of two, because the way out of a runaway is to halve.
     /// </remarks>
-    public int MaxTicksPerAdvance { get; init; } = 100;
+    public int TickCeiling { get; init; } = 64;
+
+    /// <summary>
+    /// The most ticks an <see cref="Advance"/> will run right now: <see cref="TickCeiling"/> while
+    /// the clock is keeping up, and less while it is not. Never below one.
+    /// </summary>
+    /// <remarks>
+    /// Once the clock is pinned against its limit, the simulation delivered per second of real time
+    /// is M*TickMillis / (M*T + R), which tends to TickMillis/T as M grows - so past the first few
+    /// ticks a higher limit buys almost no extra simulation speed while making every frame
+    /// proportionally longer. Coming down is nearly free in world time and pays for itself in frame
+    /// rate, which is what makes adapting worth doing rather than a wash.
+    ///
+    /// Halving down and stepping up: an overload is escaped in a handful of frames, where climbing
+    /// out one at a time keeps a recovered clock from falling straight back in. A transient hits the
+    /// limit once and barely moves it.
+    ///
+    /// Zero stands for <see cref="TickCeiling"/> rather than an initializer taking it, because an
+    /// init property is not set until the field initializers have already run - so one taken here
+    /// would capture the default instead of whatever the clock was built with.
+    /// </remarks>
+    public int MaxTicksPerAdvance
+    {
+        get => field == 0 ? TickCeiling : field;
+        private set;
+    }
+
+    /// <summary>
+    /// Whether <see cref="MaxTicksPerAdvance"/> moves. Held at <see cref="TickCeiling"/> when not.
+    /// </summary>
+    /// <remarks>
+    /// A switch because a limit that moves is one more thing changing underneath anything being
+    /// measured, and a fixed one is easier to reason about while doing that.
+    /// </remarks>
+    public bool IsAdaptive { get; init; } = true;
+
+    /// <summary>
+    /// How much simulation time is being delivered per unit of the real time asked for, over the last
+    /// completed window. One is keeping up; a half is the world running at half speed.
+    /// </summary>
+    /// <remarks>
+    /// Against <see cref="TimeScale"/> rather than against real time flat, so that deliberate slow
+    /// motion reads as keeping up rather than as a failure to.
+    ///
+    /// The one figure that says a slowdown is happening at all. Frame rate cannot: a game drawing
+    /// less often while the world keeps time is fine, and one drawing smoothly while the world runs
+    /// at a third speed is not, and those look the same from the frame rate alone.
+    /// </remarks>
+    public float SimulationSpeed { get; private set; } = 1;
+
+    /// <remarks>
+    /// Half a second, so the figure is steady enough to read while still moving when something
+    /// changes. Measured in the real time asked for rather than in frames, so an irregular frame rate
+    /// does not weight some advances more than others.
+    /// </remarks>
+    private const float SpeedWindowMillis = 500;
+
+    private float windowRequested;
+    private float windowDelivered;
 
     /// <summary>
     /// Whether simulation time is stopped. Real time is unaffected, and so is anything driven by it.
@@ -144,22 +211,67 @@ public sealed class GameClock(GameSessionBase session)
 
         if (IsPaused) return ticks;
 
-        this.owed += realDelta * TimeScale;
+        var requested = realDelta * TimeScale;
+        this.owed += requested;
 
-        while (this.owed >= TickMillis && ticks < MaxTicksPerAdvance)
+        var limit = MaxTicksPerAdvance;
+        var spent = 0;
+
+        while (this.owed >= TickMillis && spent < limit)
         {
             this.owed -= TickMillis;
             Step();
             ticks++;
+            spent++;
         }
 
         // Anything still owed after the ceiling is thrown away rather than carried. Handing an
         // overrun to the next advance is what turns one slow frame into a game that never catches up.
-        if (this.owed >= TickMillis) this.owed = 0;
+        var overran = this.owed >= TickMillis;
+        if (overran) this.owed = 0;
+
+        Adapt(spent >= limit && overran);
+        RecordSpeed(requested, spent * TickMillis);
 
         StepNeeded?.Invoke(this, EventArgs.Empty);
 
         return ticks;
+    }
+
+    /// <summary>
+    /// Moves <see cref="MaxTicksPerAdvance"/> after an advance, given whether that advance ran out of
+    /// ticks with time still owed.
+    /// </summary>
+    /// <remarks>
+    /// Both conditions together, because either alone is ordinary. Filling the limit exactly is what
+    /// catching up through a transient looks like, and time is never discarded without the limit
+    /// having been reached. Only the pair means the limit is what stopped the clock keeping up.
+    /// </remarks>
+    private void Adapt(bool wasCapped)
+    {
+        if (!IsAdaptive) return;
+
+        MaxTicksPerAdvance = wasCapped
+            ? int.Max(1, MaxTicksPerAdvance / 2)
+            : int.Min(TickCeiling, MaxTicksPerAdvance + 1);
+    }
+
+    /// <remarks>
+    /// Accumulated across advances and divided once a window's worth of real time has been asked for,
+    /// rather than a ratio per advance: a single advance is a small number of whole ticks against an
+    /// arbitrary stretch of real time, so its ratio is mostly rounding.
+    /// </remarks>
+    private void RecordSpeed(float requested, float delivered)
+    {
+        this.windowRequested += requested;
+        this.windowDelivered += delivered;
+
+        if (this.windowRequested < SpeedWindowMillis) return;
+
+        SimulationSpeed = this.windowDelivered / this.windowRequested;
+
+        this.windowRequested = 0;
+        this.windowDelivered = 0;
     }
 
     private void Step()
