@@ -1,33 +1,48 @@
-@inherits SubscribingViewBase<GameSessionBase>
+@inherits SubscribingViewBase<FrameTracker>
 
-@* Genuinely changes every tick, which is what makes it the one legitimate subscriber to Ticked. *@
+@* Watches frames rather than ticks. Under a fixed timestep a tick is a constant, so subscribing to
+   the session would say nothing new hundreds of times a second - and everything below is either a
+   frame's own business or a session counter that a frame has just finished moving. *@
 <div>Ticks: @Session.Ticks</div>
 <div>Runtime: @Session.TotalMillis ms (@Session.FirstTickStamp to @Session.LastTickStamp)</div>
-<div>Delta: @Session.Delta ms</div>
+<div>Tick: @Session.Delta ms</div>
+<div>Ticks this frame: @Tracker.TicksThisFrame</div>
+<div>Frame: @Tracker.Delta ms</div>
 <div>
     FPS:
-    @if (Session.Delta > 0)
+    @if (Tracker.Delta > 0)
     {
-        @(1000 / Session.Delta)
+        @(1000 / Tracker.Delta)
     }
 </div>
-<div>
-    Average FPS:
-    @if (Session.TotalMillis > 0)
-    {
-        @(Session.Ticks * 1000 / Session.TotalMillis)
-    }
-</div>
+
+@* Totals for the run, so that pausing to read them is how you read them. Both discount the pause
+   itself, which is why stopping the game doesn't drag them towards zero while you look. *@
+<div>Average FPS: @Tracker.AverageFramesPerSecond.ToString("F1")</div>
+<div>Average ticks/frame: @Tracker.AverageTicksPerFrame.ToString("F2")</div>
+
+@* Against the target, because the whole point of it is that it should not move. Short of the
+   target means ticks are being discarded and the world is running slow, which nothing else here
+   distinguishes from simply drawing less often. *@
+<div>TPS: @Tracker.AverageTicksPerSecond.ToString("F1") / @Tracker.Clock.TicksPerSecond.ToString("F0")</div>
 
 @code {
     [Parameter]
     [EditorRequired]
+    public FrameTracker Tracker { get; set; } = default!;
+
+    /// <remarks>
+    /// Read for its counters rather than subscribed to. Every one of them is settled by the time a
+    /// frame has run the ticks it was worth, so watching frames picks all of it up.
+    /// </remarks>
+    [Parameter]
+    [EditorRequired]
     public GameSessionBase Session { get; set; } = default!;
 
-    protected override GameSessionBase? Source => Session;
+    protected override FrameTracker? Source => Tracker;
 
-    protected override void Subscribe(GameSessionBase source) => source.Ticked += HandleTicked;
-    protected override void Unsubscribe(GameSessionBase source) => source.Ticked -= HandleTicked;
+    protected override void Subscribe(FrameTracker source) => source.Framed += HandleFramed;
+    protected override void Unsubscribe(FrameTracker source) => source.Framed -= HandleFramed;
 
-    private void HandleTicked(object? sender, EventArgs args) => Invalidate();
+    private void HandleFramed(object? sender, EventArgs args) => Invalidate();
 }

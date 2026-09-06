@@ -1,7 +1,6 @@
 using System.Numerics;
 
 using Sab39.Core.Components;
-using Sab39.Sabric.Engine;
 
 namespace Sab39.Sabric.UI;
 
@@ -24,18 +23,24 @@ namespace Sab39.Sabric.UI;
 /// </remarks>
 public sealed class Camera : IPropertyChange, IChangeNotifier, IDisposable
 {
-    private readonly GameSessionBase session;
+    private readonly FrameTracker frames;
 
     /// <remarks>
-    /// The camera takes the session rather than being driven from outside, because
-    /// <see cref="GameSessionBase.Ticked"/> is the one moment that is reliably after the physics
-    /// sync sweep. Driven from anywhere earlier, the camera would be a frame behind its target -
-    /// which shows up as everything it follows jittering against a parallax background.
+    /// The camera takes the frame tracker rather than being driven from outside, because
+    /// <see cref="FrameTracker.Framed"/> is the one moment that is reliably after both the ticks a
+    /// frame was worth and the physics sync sweep inside them. Driven from anywhere earlier, the
+    /// camera would be a frame behind its target - which shows up as everything it follows
+    /// jittering against a parallax background.
+    ///
+    /// Frames rather than ticks, because a camera moves at the rate it is looked at. Under a fixed
+    /// timestep there are hundreds of ticks a second and no reason to recompute a transform nothing
+    /// is going to draw - and because real time carries on while the simulation is paused, which is
+    /// what lets a camera keep easing over a stopped game.
     /// </remarks>
-    public Camera(GameSessionBase session)
+    public Camera(FrameTracker frames)
     {
-        this.session = session;
-        session.Ticked += HandleTicked;
+        this.frames = frames;
+        frames.Framed += HandleFramed;
     }
 
     public Vector2 Position { get; set => this.SetProperty(ref field, value); }
@@ -68,11 +73,11 @@ public sealed class Camera : IPropertyChange, IChangeNotifier, IDisposable
     public CameraBehaviourBase? Behaviour { get; set; }
 
     /// <summary>
-    /// Gives <see cref="Behaviour"/> its chance to move the camera. Called once per tick.
+    /// Gives <see cref="Behaviour"/> its chance to move the camera. Called once per frame.
     /// </summary>
     public void Update(long delta) => Behaviour?.Update(delta, this);
 
-    private void HandleTicked(object? sender, EventArgs args) => Update(this.session.Delta);
+    private void HandleFramed(object? sender, EventArgs args) => Update(this.frames.Delta);
 
     /// <summary>
     /// Where a point in the world lands in the view, in the same units as <see cref="Extent"/> and
@@ -105,8 +110,8 @@ public sealed class Camera : IPropertyChange, IChangeNotifier, IDisposable
     void IPropertyChange.OnPropertyChanged(string? propertyName) => Changed?.Invoke(this, EventArgs.Empty);
 
     /// <remarks>
-    /// Only the tick subscription, which is the one thing here that outlives a dropped reference.
+    /// Only the frame subscription, which is the one thing here that outlives a dropped reference.
     /// Whatever owns the camera owns disposing it, which in Blazor means the component that holds it.
     /// </remarks>
-    public void Dispose() => this.session.Ticked -= HandleTicked;
+    public void Dispose() => this.frames.Framed -= HandleFramed;
 }
