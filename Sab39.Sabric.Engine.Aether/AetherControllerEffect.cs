@@ -19,6 +19,17 @@ public sealed class AetherControllerEffect(Controller controller) : GameEffectBa
     public Controller Controller { get; } = controller;
 
     /// <remarks>
+    /// Forwarded, because what is in the world is the controller and Aether is what runs it. A flag
+    /// of our own would be read by nothing, since the forwarder that checks one is exactly what this
+    /// kind of effect does without.
+    /// </remarks>
+    public override bool IsEnabled
+    {
+        get => Controller.Enabled;
+        set => Controller.Enabled = value;
+    }
+
+    /// <remarks>
     /// The contract of Update is that the engine calls it and the game implements it, and game code
     /// has no context object to pass - so game code cannot call this at all. What is in the world is
     /// the controller, which Aether updates directly, so nothing is ever going to. Reaching here

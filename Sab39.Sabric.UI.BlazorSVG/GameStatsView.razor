@@ -3,6 +3,19 @@
 @* Watches frames rather than ticks. Under a fixed timestep a tick is a constant, so subscribing to
    the session would say nothing new hundreds of times a second - and everything below is either a
    frame's own business or a session counter that a frame has just finished moving. *@
+@* Objects, because anything per-pair makes this the number that decides the frame rate, and a
+   count that climbs is a despawn that isn't happening rather than a cost that is. *@
+<div>Objects: @Session.CurrentSpace.GameObjects.Count</div>
+
+@* Shown only when something is off, so it stays invisible in ordinary play and is unmissable when
+   an effect has been switched out from under the numbers below. *@
+@{
+    var disabledEffects = Session.CurrentSpace.Effects.Count(effect => !effect.IsEnabled);
+}
+@if (disabledEffects > 0)
+{
+    <div>Effects disabled: @disabledEffects</div>
+}
 <div>Ticks: @Session.Ticks</div>
 <div>Runtime: @Session.TotalMillis ms (@Session.FirstTickStamp to @Session.LastTickStamp)</div>
 <div>Tick: @Session.Delta ms</div>

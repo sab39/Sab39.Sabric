@@ -103,6 +103,24 @@ public sealed class FrameTracker : IDisposable
     public float AverageTicksPerFrame
         => PlayedFrames == 0 ? 0 : (float)PlayedTicks / PlayedFrames;
 
+    /// <summary>
+    /// Forgets the totals, so that the averages measure from now rather than from the start.
+    /// </summary>
+    /// <remarks>
+    /// Nothing to do with pausing, which discounts time without discarding what came before it. This
+    /// is for when the thing being measured has changed and the run so far is about something else.
+    /// </remarks>
+    public void ResetAverages()
+    {
+        PlayedFrames = 0;
+        PlayedMillis = 0;
+        PlayedTicks = 0;
+
+        // As after a pause: the next frame's delta reaches back before the reset, so it is not an
+        // interval this measurement gets to count.
+        this.wasCounted = false;
+    }
+
     private long lastStamp;
     private bool hasFramed;
     private bool wasCounted;

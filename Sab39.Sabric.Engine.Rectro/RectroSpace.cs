@@ -35,7 +35,10 @@ public abstract class RectroSpace(GameSessionBase session) : GameSpaceBase<Rectr
     {
         this.context.Seconds = delta / 1000f;
 
-        foreach (var effect in Effects) effect.Update(delta, this.context);
+        foreach (var effect in Effects)
+        {
+            if (effect.IsEnabled) effect.Update(delta, this.context);
+        }
     }
 
     /// <remarks>

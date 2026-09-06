@@ -25,6 +25,20 @@ public abstract class GameEffectBase
     public bool IsAttached => this.space is not null;
 
     /// <summary>
+    /// Whether this effect applies. A disabled effect stays attached and simply does not run.
+    /// </summary>
+    /// <remarks>
+    /// Disabled rather than removed, because the two are different things: removing an effect runs
+    /// its detach hook and gives up whatever it had registered, where disabling one is expected to be
+    /// temporary and to cost nothing to undo.
+    ///
+    /// Virtual because an effect whose work is done by something other than a call to
+    /// <see cref="Update"/> has to forward this to whatever actually runs it, or it would be a switch
+    /// wired to nothing.
+    /// </remarks>
+    public virtual bool IsEnabled { get; set; } = true;
+
+    /// <summary>
     /// Applies this effect for a tick of <paramref name="delta"/> milliseconds.
     /// </summary>
     /// <remarks>

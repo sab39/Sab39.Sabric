@@ -19,6 +19,15 @@ internal sealed class EffectController(AetherSpace space, GameEffectBase effect)
     /// Aether's dt is the step in seconds, and is ignored: the space still holds the exact
     /// millisecond value it was asked to advance by, so there is nothing to convert back and no
     /// rounding question to answer.
+    ///
+    /// The enabled check is here rather than left to Aether's own on this controller, so that it
+    /// reads the effect's flag - which is the one anything outside sets - whichever way Aether
+    /// happens to treat its own.
     /// </remarks>
-    public override void Update(float dt) => this.effect.Update(this.space.CurrentDelta, this.space.EffectContext);
+    public override void Update(float dt)
+    {
+        if (!this.effect.IsEnabled) return;
+
+        this.effect.Update(this.space.CurrentDelta, this.space.EffectContext);
+    }
 }
