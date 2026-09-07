@@ -1,6 +1,7 @@
 using System.Numerics;
 
 using Sab39.Core.Components;
+using Sab39.Core.TypedDispatch;
 
 namespace Sab39.Sabric.Engine;
 
@@ -16,7 +17,8 @@ namespace Sab39.Sabric.Engine;
 /// Position and Velocity are the authoritative copy, which is what lets a detached object still
 /// mean something. A physics implementation loads its own state from them before it steps.
 /// </remarks>
-public abstract class GameObjectBase : IPropertyChange, IChangeNotifier, IGameObject
+public abstract partial class GameObjectBase
+    : IPropertyChange, IChangeNotifier, IGameObject, IDispatchable<GameObjectBase>
 {
     public Guid GameObjectId { get; } = Guid.NewGuid();
 
@@ -51,17 +53,6 @@ public abstract class GameObjectBase : IPropertyChange, IChangeNotifier, IGameOb
 
     /// <inheritdoc cref="Rotation"/>
     public float AngularVelocity { get; set => this.SetProperty(ref field, value); }
-
-    /// <summary>
-    /// Hands this object to <paramref name="visitor"/> with its own type as the type argument.
-    /// </summary>
-    /// <remarks>
-    /// The body is always <c>visitor.Visit(this)</c>: inside a class body <c>this</c> is
-    /// statically the concrete type, so that one call is the whole trick. Abstract here and
-    /// deliberately not overridden in intermediate abstract classes, which makes the override
-    /// compiler-enforced on every concrete game object.
-    /// </remarks>
-    public abstract TResult Accept<TResult>(IGameObjectVisitor<TResult> visitor);
 
     internal void Attach(GameSpaceBase space)
     {

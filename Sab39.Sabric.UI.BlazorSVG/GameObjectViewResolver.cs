@@ -1,3 +1,4 @@
+using Sab39.Core.TypedDispatch;
 using Sab39.Sabric.Engine;
 
 using Microsoft.AspNetCore.Components;
@@ -17,23 +18,24 @@ public sealed class GameObjectViewResolver(IServiceProvider services) : IItemVie
 {
     private readonly IServiceProvider services = services;
 
-    public RenderFragment Render(GameObjectBase item, object key) => item.Accept(new Visitor(this.services, key));
+    public RenderFragment Render(GameObjectBase item, object key) => item.Accept(new Dispatcher(this.services, key));
 
     /// <remarks>
-    /// A visitor per call, rather than the resolver being its own, because the key has to reach
-    /// Visit and Accept has nowhere to put it. The alternative is holding it in a field across a
+    /// A dispatcher per call, rather than the resolver being its own, because the key has to reach
+    /// Dispatch and Accept has nowhere to put it. The alternative is holding it in a field across a
     /// dispatch that is only single-threaded by accident of where it runs today. This costs one
     /// small allocation per item per *list* render, which happens when something spawns or
     /// despawns - not per frame.
     /// </remarks>
-    private sealed class Visitor(IServiceProvider services, object key) : IGameObjectVisitor<RenderFragment>
+    private sealed class Dispatcher(IServiceProvider services, object key) : IGameObjectDispatcher<RenderFragment>
     {
         private readonly IServiceProvider services = services;
         private readonly object key = key;
 
-        // Explicit, because Render is the way in - Visit is only reachable via Accept, which is
-        // exactly the point of it being here.
-        RenderFragment IGameObjectVisitor<RenderFragment>.Visit<T>(T obj)
-            => this.services.GetRequiredService<IItemView<T>>().Render(obj, this.key);
+        // Explicit, because Render is the way in - Dispatch is only reachable via Accept, which is
+        // exactly the point of it being here. Named on IDispatcher rather than on
+        // IGameObjectDispatcher because that is where the member is declared.
+        RenderFragment IDispatcher<GameObjectBase, RenderFragment>.Dispatch<T>(T subject)
+            => this.services.GetRequiredService<IItemView<T>>().Render(subject, this.key);
     }
 }

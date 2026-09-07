@@ -44,15 +44,14 @@ house-style analyzer and source generators, and `Sab39.Core.Components` (change 
 
 ```
 Sab39.Core.Components         change-notification plumbing, usable by anything
+Sab39.Core.TypedDispatch      the dispatch abstractions, and both generators behind them
 
 Sab39.Sabric.Core
 Sab39.Sabric.Engine           engine abstractions (fully abstract)
 Sab39.Sabric.Engine.Aether    Aether.Physics2D implementation of those abstractions
 Sab39.Sabric.Engine.Rectro    a second implementation, so the abstractions have two to answer to
-Sab39.Sabric.CodeGen                 generator: the Accept overrides
 Sab39.Sabric.UI               frontend abstractions
 Sab39.Sabric.UI.BlazorSVG     non-game-specific parts of a Blazor+SVG frontend
-Sab39.Sabric.UI.BlazorSVG.CodeGen    generator: the view registrations
 
 Sab39.Sporbits.Core
 Sab39.Sporbits.Engine
@@ -259,7 +258,7 @@ public sealed class ComponentView<TComponent, TItem> : IItemView<TItem>
 the real property, and the constraint `TComponent : IItemComponent<TItem>` means the compiler
 guarantees the component accepts the item.
 
-## Dispatch: plain visitor, not CRTP
+## Dispatch: plain virtual dispatch, not CRTP
 
 Getting from a runtime type to a static type parameter has only four doors: virtual dispatch on the
 object itself; `MakeGenericType`/`MakeGenericMethod`; a cached reflective delegate; or a source
@@ -267,31 +266,39 @@ generator. Ordinary virtual dispatch is door one and needs no self-type paramete
 class body `this` is already statically that type:
 
 ```csharp
-// Engine-side: learns nothing about rendering, because TResult is the visitor's
-public interface IGameObjectVisitor<out TResult>
+// Sab39.Core.TypedDispatch: knows nothing about games, let alone rendering
+public interface IDispatcher<TRoot, out TResult>
+    where TRoot : class, IDispatchable<TRoot>
 {
-    TResult Visit<T>(T obj) where T : GameObjectBase;
+    TResult Dispatch<T>(T subject) where T : TRoot;
 }
 
-public abstract class GameObjectBase
-{
-    public abstract TResult Accept<TResult>(IGameObjectVisitor<TResult> visitor);
-}
+// Sabric.Engine: a readable alias, adding no members of its own
+public interface IGameObjectDispatcher<out TResult> : IDispatcher<GameObjectBase, TResult>;
 
-// concrete game object
-public sealed class PlayerPlanet : PlanetBase
+public abstract partial class GameObjectBase : IDispatchable<GameObjectBase>;
+
+// concrete game object; Accept is generated into its partial declaration
+public sealed partial class PlayerPlanet : PlanetBase
 {
-    public override TResult Accept<TResult>(IGameObjectVisitor<TResult> v) => v.Visit(this);
+    public override TResult Accept<TResult>(IDispatcher<GameObjectBase, TResult> dispatcher)
+        => dispatcher.Dispatch(this);
 }
 ```
 
-`v.Visit(this)` infers `T = PlayerPlanet`. The UI layer implements the visitor with
+`dispatcher.Dispatch(this)` infers `T = PlayerPlanet`. The UI layer implements the dispatcher with
 `TResult = RenderFragment`, resolving `IItemView<T>` from DI. The engine learns nothing about
-rendering, because the visitor is generic in its result type.
+rendering, because the dispatcher is generic in its result type.
 
-Keeping `Accept` abstract on `GameObjectBase`, and *not* overriding it in intermediate abstract
-classes like `PlanetBase`, makes the override compiler-enforced on every concrete type. The only way
-to get it wrong is to deliberately override at an intermediate level.
+**The mechanism belongs to `Sab39.Core`, not to Sabric.** The abstractions and both generators live
+there — see [Sab39.Core's typed-dispatch.md](../../Sab39.Core/Docs/typed-dispatch.md). What is
+Sabric's is the alias above and the root itself: `GameObjectBase` declares that it is one by
+implementing `IDispatchable<GameObjectBase>`, and that is the entire trigger.
+
+`Accept` is no longer declared abstract by hand, and intermediate abstract classes like `PlanetBase`
+no longer need to be reasoned about. The generator writes an abstract declaration on the root and a
+`virtual`/`override` chain below it, so a type it never reached still inherits an override that is
+virtual and any generated override further down wins.
 
 **Don't suggest CRTP.** It buys nothing over plain virtual dispatch here, and C# can't express the
 `where this : TSelf` constraint that would make it pleasant — so it's `(TSelf)this` casts and
@@ -310,13 +317,9 @@ public IServiceCollection AddGameObjectView<TObject, TComponent>()
     where TComponent : GameObjectViewBase<TObject>;
 ```
 
-Games add their own conveniences on top; Sporbits has
-
-```csharp
-public IServiceCollection AddPlanetView<TPlanet>()
-    where TPlanet : PlanetBase
-    => services.AddGameObjectView<TPlanet, PlainPlanetView<TPlanet>>();
-```
+Games can add their own conveniences on top, though the one Sporbits had — an `AddPlanetView<TPlanet>`
+closing the fallback view over a named planet — is gone, because naming those planets one at a time
+is exactly what the registration generator took over.
 
 **No builder type.** These hang straight off `IServiceCollection`, which is what the probe validated.
 An `ISabricBuilder` was considered and isn't wanted for now.
@@ -338,13 +341,15 @@ is a compile error there, and the framework loop never needs the types. This rep
 attempt's hand-rolled `GameObjectUIType.Supports()` runtime test, which was a service locator
 standing in for what the container does natively.
 
-Because every type argument is closed at a call site the compiler emits, and the visitor already
+Because every type argument is closed at a call site the compiler emits, and the dispatcher already
 removed `MakeGenericType` from the lookup path, **the whole seam is reflection-free end to end** —
 nothing to preserve for the trimmer, nothing to annotate for AOT.
 
 ## Where the pieces live
 
-- **`Sabric.Engine`** — `IGameObjectVisitor<TResult>`, and `Accept` on `GameObjectBase`.
+- **`Sab39.Core.TypedDispatch`** — `IDispatchable<TRoot>`, `IDispatcher<TRoot, TResult>`, and the two
+  attributes the registration sweep reads.
+- **`Sabric.Engine`** — `IGameObjectDispatcher<TResult>`, and `GameObjectBase` naming itself the root.
 - **`Sabric.UI.BlazorSVG`**, in the project root rather than a subnamespace — `IItemView<TItem>`,
   `IItemComponent<TItem>`, `ItemViewBase<TItem>`, `SubscribingItemViewBase<TItem>`,
   `GameObjectViewBase<TObject>`, `ComponentView<TComponent, TItem>`, `ItemListViewBase<TItem>`,
@@ -352,85 +357,80 @@ nothing to preserve for the trimmer, nothing to annotate for AOT.
   Blazor type, so everything that touches one belongs on this side of the `Sabric.UI` /
   `Sabric.UI.BlazorSVG` split.
 - **The game's UI.BlazorSVG project** — its own view bases and concrete views. Sporbits has
-  `AddPlanetView`, `PlanetViewBase<TPlanet>` (abstract, shared geometry) and
-  `PlainPlanetView<TPlanet>`.
-- **The app host** — the composition root, which calls `AddGameObjectViewResolver()` and
-  `AddGeneratedViews()`.
+  `PlanetViewBase<TPlanet>` (abstract, shared geometry) and `PlainPlanetView<TPlanet>`.
+- **The app host** — the composition root, which calls `AddGameObjectViewResolver()` and its own
+  `[RegisterDispatch]` partial method, `AddGameObjectViews()`.
 
 `GameObjectViewResolver` takes an `IServiceProvider` and implements `IItemView<GameObjectBase>`. The
-visitor is a small private class it allocates per call, implementing
-`IGameObjectVisitor<RenderFragment>` explicitly so `Visit` is only reachable through `Accept`. Per
-call rather than the resolver being its own visitor because **the key has to reach `Visit` and
-`Accept` has nowhere to put it** — the alternative is holding it in a field across a dispatch that is
-only single-threaded by accident of where it runs today. It costs one allocation per item per *list*
-render, which is a spawn or a despawn, not a frame.
+dispatcher is a small private class it allocates per call, implementing
+`IGameObjectDispatcher<RenderFragment>` and implementing `Dispatch` explicitly so it is only
+reachable through `Accept`. The explicit implementation names `IDispatcher<GameObjectBase, _>` rather
+than the alias, because that is where the member is declared. Per call rather than the resolver being
+its own dispatcher because **the key has to reach `Dispatch` and `Accept` has nowhere to put it** —
+the alternative is holding it in a field across a dispatch that is only single-threaded by accident
+of where it runs today. It costs one allocation per item per *list* render, which is a spawn or a
+despawn, not a frame.
 
 **A generic fallback view is supported and is the game's to supply.** Sporbits'
 `PlainPlanetView<TPlanet>` is a plain circle, for planets that are boring or whose visuals haven't
 been designed yet; specialised views override it per-type via `AddGameObjectView`.
 
-The generator does not currently match one. It pairs a view with the object named in the view's own
-base class, and an open generic view names none — so a game object that wants the fallback is
-registered by hand in the composition root. Designed, not built: see
-[WIP/view-matching.md](WIP/view-matching.md).
+The generator closes one over each game object that has no more specific view, so a fallback needs no
+line in the composition root. Which view wins is a specificity ranking over what each view
+*describes* — a class plus a set of interfaces — with ties refused rather than broken; the ranking
+and the sweep behind it are Sab39.Core's, and documented in
+[typed-dispatch.md](../../Sab39.Core/Docs/typed-dispatch.md).
 
 ## Source generation
 
-**Two** generators, because the two lines they replace live on opposite sides of the `Engine` /
-`UI.BlazorSVG` split and neither layer should drag the other in:
+**Sabric has no generators of its own.** Both are `Sab39.Core.CodeGen`'s, injected into every project
+by the shared `Directory.Build` wiring, and neither knows anything about games:
 
-- **`Sab39.Sabric.CodeGen`** emits the `Accept` override into each concrete game object's partial
-  declaration. Referenced by the game's Engine project.
-- **`Sab39.Sabric.UI.BlazorSVG.CodeGen`** emits an `AddGeneratedViews()` extension containing every
-  registration, fully closed. Referenced by the app host — see below.
+- **the `Accept` generator** writes the member into every type implementing `IDispatchable<TRoot>`,
+  triggered by the interface rather than by a named base class.
+- **the registration generator** implements a `[RegisterDispatch]` partial method with one closed
+  `AddGameObjectView` call per pairing it finds.
 
 **The association needs no annotation.** A view already declares what it renders via its
-`GameObjectViewBase<T>` type argument, so the generator pairs them up from that alone — it comes for
-free from inheriting the right base class.
+`GameObjectViewBase<T>` type argument, so the pairing comes for free from inheriting the right base
+class. What this layer adds is one attribute — `[DispatchRegistration]` on `AddGameObjectView` — which
+is how a generator that has never heard of a view knows that is the call to emit.
 
 Both replaced hand-written code that had deliberately been written out first to prove the seam
 worked before automating it.
 
-### The view generator has to run in the app host, not in the class library
+### The registration is declared in the app host, not in the class library
 
 **Measured, and it decides the wiring.** The views are `.razor` files, so their classes are the Razor
 *source generator's* output — and a source generator cannot see another generator's output in the
-same compilation. Inside the game's view library the views are therefore invisible, and the generator
-would emit an empty `AddGeneratedViews()`. From a project that *references* that assembly they are
-ordinary metadata.
+same compilation. Inside the game's view library the views are therefore invisible. From a project
+that *references* that assembly they are ordinary metadata.
 
-So the generator sweeps the whole compilation — the source assembly plus every referenced assembly
-that references `Sab39.Sabric.UI.BlazorSVG` — rather than walking syntax. That costs the incremental
-pipeline its cache (it hangs off `CompilationProvider`, which changes on every keystroke), which is
-the price of seeing views that were never in source.
+So the sweep hangs off the whole compilation — the source assembly plus every referenced assembly
+that references either the view layer or the engine one — rather than walking syntax. That costs the
+incremental pipeline its cache (it hangs off `CompilationProvider`, which changes on every
+keystroke), which is the price of seeing views that were never in source.
 
 **In Sporbits that means `Web.Client`, not `Web`.** `Home.razor` renders `SporbitsUI` with
 `InteractiveWebAssemblyRenderMode(prerender: false)`, so nothing in the seam is ever resolved
 server-side; the WASM client's container is the only one that needs the registrations. This also
-keeps the standalone-publish route intact, since `.Client` carries its own composition root.
+keeps the standalone-publish route intact, since `.Client` carries its own composition root. The
+server host calls the client's `AddGameObjectViews()` rather than declaring a second one, so the two
+containers cannot disagree about what renders what.
 
-`AddGeneratedViews()` is emitted into the *consuming project's* root namespace rather than into
-`Sab39.Sabric.UI.BlazorSVG`, so two assemblies both running the generator can't collide. The cost is
-one `using` line in `Program.cs` naming the project's own namespace.
+**The host names the method rather than the generator inventing one.** That is what makes the
+mechanism opt-in — a project marking nothing gets nothing generated — and it is the only thing in
+play that has a source location, which is where the diagnostics below land.
 
 ### Diagnostics
 
-`TreatWarningsAsErrors` is on repo-wide, so all three block the build; the severities below are what
-they'd be without it.
-
-- **SBR0001** (error) — a concrete game object isn't `partial`. `CS0534` fires too, but its advice
-  ("implement Accept") is now the wrong answer.
-- **SBR0002** (warning) — a game object declares its own `Accept`, so none is generated. Reported
-  **on the existing method**, so a deliberate hand-written override suppresses it in the natural
-  place. It's a warning because the usual cause is a leftover rather than a decision.
-- **SBR0101** (warning) — more than one view for the same game object. One is registered, chosen by
-  ordinal name order so the result doesn't depend on assembly walk order. Becomes an error, on a
-  narrower definition of "more than one", under the matching redesign —
-  see [WIP/view-matching.md](WIP/view-matching.md).
+Sabric's SBR0001, SBR0002 and SBR0101 are gone; the equivalents are Sab39.Core's SAB02xx, listed in
+[typed-dispatch.md](../../Sab39.Core/Docs/typed-dispatch.md).
 
 There is no "did you remember to register a view?" diagnostic. A concrete game object is allowed to
 have no view; rendering one is what makes it an error, and that stays a resolution-time
-`InvalidOperationException`.
+`InvalidOperationException`. Two equally specific views for one game object *is* a build error —
+ambiguity is the only thing the ranking refuses.
 
 ## Consequences
 
@@ -701,15 +701,15 @@ subscription is released.
   unregistered may not be symmetric either: Aether's `GravityController` has no `RemoveBody`, only
   `Gravity.Bodies`, the list `AddBody` appends to.
 
-**Future work, wanted but not now.** Two pieces of this are Blazor plumbing with nothing
-game-specific about them, and generalizing them sounds like fun:
+**Future work, wanted but not now.** One piece of this is Blazor plumbing with nothing game-specific
+about it, and generalizing it sounds like fun:
 
-- **The heterogeneous dispatch could be generalized past game objects** — `Accept`,
-  `IGameObjectVisitor<TResult>` and the generator that writes the overrides are the same mechanism
-  for any hierarchy that wants a view per concrete type. A homogeneous list needs none of it already:
-  `ItemViewBase<T>`, `AddItemView<T, TView>()`, a `NotifyingList<T>`, done.
 - **A `Sab39.Core.Blazor` RCL** for the parts of this that aren't Sabric's — `SubscribingViewBase`,
   `ChangeSubscribingViewBase`, `IItemView`, `IItemComponent`, `ComponentView`, `ItemListViewBase`.
+
+The other piece — generalizing the heterogeneous dispatch past game objects — is done, and is
+`Sab39.Core.TypedDispatch`. A homogeneous list still needs none of it: `ItemViewBase<T>`,
+`AddItemView<T, TView>()`, a `NotifyingList<T>`, done.
 
 ---
 
@@ -1249,7 +1249,7 @@ Recorded so they don't get re-explored from scratch:
   The capability is real. The price is a container-specific API in the framework layer, a dependency,
   worse trimming, and the manual disposal discipline surviving anyway — for something nothing
   currently needs.
-- **Open generic DI registration cannot replace the visitor.** It solves what the container can
+- **Open generic DI registration cannot replace the dispatcher.** It solves what the container can
   *construct*, not how you *name* what you want. Asking for `IItemView<PlayerPlanet>` from a variable
   statically typed `GameObjectBase` still requires `MakeGenericType`. The two are orthogonal; open
   generics are downstream of a question you can't yet ask.

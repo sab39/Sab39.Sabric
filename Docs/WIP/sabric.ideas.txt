@@ -3,8 +3,6 @@ Sabric
 - Generalize the view selection system to account for alt views
   - Initial use = sporbits minimap
   - Could also be used for eg "powered up" views in mario
-- Fix the view source generator not matching generic fallback views
-  - Designed, not built: see view-matching.md
 - Figure out whether Rules are a thing
   - If so, move Sporbits' into Sabric
   - Alternate approach:

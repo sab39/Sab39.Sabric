@@ -1,3 +1,4 @@
+using Sab39.Core.TypedDispatch;
 using Sab39.Sabric.Engine;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -44,7 +45,12 @@ public static class ServiceCollectionExtensions
         /// <see cref="AddItemView{TItem, TComponent}"/> makes, which is why it is worth keeping as
         /// its own overload rather than collapsing into that one - and it is the call the view
         /// generator emits.
+        ///
+        /// [DispatchRegistration] is what makes it that call. The generator reads the pairing out of
+        /// this signature and nothing else: TObject's constraint names the dispatch root, TComponent's
+        /// names the type a view closes over the object it renders.
         /// </remarks>
+        [DispatchRegistration]
         public IServiceCollection AddGameObjectView<TObject, TComponent>()
             where TObject : GameObjectBase
             where TComponent : GameObjectViewBase<TObject>
