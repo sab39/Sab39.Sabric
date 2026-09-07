@@ -3,7 +3,8 @@ Sabric
 - Generalize the view selection system to account for alt views
   - Initial use = sporbits minimap
   - Could also be used for eg "powered up" views in mario
-- Verify - or fix - the view source generator not handling subclasses
+- Fix the view source generator not matching generic fallback views
+  - Designed, not built: see view-matching.md
 - Figure out whether Rules are a thing
   - If so, move Sporbits' into Sabric
   - Alternate approach:
@@ -24,6 +25,10 @@ Sabric
   - game-loop.md's layering splits this in two: a server-style runner on
     Engine alone, and an automation-style one that keeps the UI layer and
     drives fake input
+- Uncaught exceptions aren't as fatal as they ought to be
+  - The "unhandled exception has occurred" bar appears and offers a
+    reload, but the game carries on ticking, taking input and killing
+    the player, with whatever failed to render simply absent.
 - Unit Tests
 * Rotation and AngularVelocity move up to GameObjectBase
 * Mass gets added to AetherObjectBase

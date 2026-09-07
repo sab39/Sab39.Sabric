@@ -369,6 +369,11 @@ render, which is a spawn or a despawn, not a frame.
 `PlainPlanetView<TPlanet>` is a plain circle, for planets that are boring or whose visuals haven't
 been designed yet; specialised views override it per-type via `AddGameObjectView`.
 
+The generator does not currently match one. It pairs a view with the object named in the view's own
+base class, and an open generic view names none — so a game object that wants the fallback is
+registered by hand in the composition root. Designed, not built: see
+[WIP/view-matching.md](WIP/view-matching.md).
+
 ## Source generation
 
 **Two** generators, because the two lines they replace live on opposite sides of the `Engine` /
@@ -419,11 +424,13 @@ they'd be without it.
   **on the existing method**, so a deliberate hand-written override suppresses it in the natural
   place. It's a warning because the usual cause is a leftover rather than a decision.
 - **SBR0101** (warning) — more than one view for the same game object. One is registered, chosen by
-  ordinal name order so the result doesn't depend on assembly walk order.
+  ordinal name order so the result doesn't depend on assembly walk order. Becomes an error, on a
+  narrower definition of "more than one", under the matching redesign —
+  see [WIP/view-matching.md](WIP/view-matching.md).
 
-There is deliberately no "did you remember to register a view?" diagnostic. A game object with no
-matching view stays a resolution-time `InvalidOperationException`, which is fine: the generator can't
-tell a genuine omission from a game object that has no business being rendered.
+There is no "did you remember to register a view?" diagnostic. A concrete game object is allowed to
+have no view; rendering one is what makes it an error, and that stays a resolution-time
+`InvalidOperationException`.
 
 ## Consequences
 
