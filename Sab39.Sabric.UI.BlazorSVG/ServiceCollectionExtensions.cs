@@ -15,8 +15,14 @@ public static class ServiceCollectionExtensions
         /// <remarks>
         /// Deliberately a line the host writes for itself rather than something the first
         /// <see cref="AddGameObjectView{TObject, TComponent}"/> quietly brings along. The lifetime
-        /// stays here because it's this layer's business: a singleton holding the root provider is
-        /// right while the game is one WASM client, and won't be once anything renders per-circuit.
+        /// stays here because it's this layer's business.
+        ///
+        /// A singleton is right however many circuits there are. What it resolves are views, which
+        /// are stateless recipes for markup rather than anything per-game or per-player, and the
+        /// component instances come from Blazor's renderer rather than from here. What the singleton
+        /// does mean is that the provider it holds is the root one, so nothing reachable through it
+        /// may be a scoped service - a constraint on what a view is allowed to depend on, rather
+        /// than a reason for this to be scoped.
         ///
         /// Registered against <c>IItemView&lt;GameObjectBase&gt;</c>, which is what
         /// <see cref="GameObjectsView"/> asks for. Nothing has to know it is a resolver rather than

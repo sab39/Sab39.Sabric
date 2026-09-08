@@ -1203,6 +1203,138 @@ All of the above is established by the `AetherContactProbe` scratch project, whi
 
 ---
 
+# The game loop — settled design
+
+Built, and both games run on it. The reasoning behind individual figures — the tick rate, the
+spiral-of-death ceiling, the gap threshold — lives on the members themselves in `GameClock` and
+`FrameTracker`. What follows is only what is true across them.
+
+## Two clocks, not two rates
+
+- **Simulation time** is what `GameSessionBase.Tick` consumes. Pausing stops it. Fixed steps, time
+  scale, determinism and replay live here.
+- **Real time** is monotonic and never pauses. Camera behaviours, UI animation and input sampling
+  live here.
+
+Pause is what proves these are different *clocks* rather than one clock at two frequencies.
+
+**`GameSessionBase` did not change to accommodate any of it.** It still takes the caller's timestamp
+and measures no time of its own; the clock is one thing that can supply those timestamps, not the
+only way to get them — which is why driving a game headlessly with stamps of your own choosing still
+works, and why the clock sits beside a session rather than inside one.
+
+## The layering: simulation in `Engine`, frames in `UI`, scheduling in `BlazorSVG`
+
+| `Sab39.Sabric.Engine` | `Sab39.Sabric.UI` | |
+|---|---|---|
+| `GameClock` | `FrameTracker` | the two clocks |
+| `RequestStep()` | `RequestFrame()` | one-shot: one more unit of time |
+| `StepNeeded` | `FrameNeeded` | heard by the layer that schedules |
+| `Stepped` | `Framed` | it happened |
+
+*Needed* rather than *requested*, because the clock raises it while simply running, with nobody
+having asked. The three pairs chain: `StepNeeded` → `RequestFrame()` → `FrameNeeded` → whatever the
+driver schedules with.
+
+The UI layer drives the engine layer: a frame hands the clock its elapsed real time and the clock
+decides what that is worth. `BrowserFrameDriver` is the only part that knows about a browser, which
+is what lets the same tracker sit under a driver that is not one.
+
+**What justifies the split is that it gives two different headless forms.** A *server*-style run
+lives purely in `Engine`, with no pretence of a player or a frontend. An *automation*-style run keeps
+the UI layer, so a headless client still "sees" what a player would see and drives fake input through
+the same seam a keyboard uses, rather than reaching into the simulation directly.
+
+It also gives `Sabric.UI` real tenants beside `Camera`, which bears on the open question about
+whether that layer pulls its weight.
+
+## Frames only happen when something wants one
+
+Three things are independent: whether the simulation is advancing, whether anything on screen needs
+updating, and whether input is arriving. A one-shot request — matching `requestAnimationFrame`'s own
+semantics rather than a refcount — gives every combination of those with no special-casing.
+
+**The failure mode is the one worth having.** Something that forgets to ask stops animating, which is
+visible and debuggable; something that forgets to release a refcount pins the loop on forever and
+drains a battery invisibly.
+
+**Asking for one more frame is a general rendering concept, not a browser one**, which is what puts
+it in `Sabric.UI` rather than in the driver. winit has `request_redraw`, Wayland's frame callbacks
+are one-shot, Win32 is `InvalidateRect`/`WM_PAINT`, egui has `request_repaint`. Two differences from
+the toolkits' version have to survive the borrowing: they mean a damage region where a frame here is
+the whole scene, and theirs means "the picture is stale" where ours means "time should keep passing"
+— so **a driver must never skip a requested frame on the grounds that nothing looks different yet**,
+since for anything easing towards a target the frame is what makes it become different.
+
+## The simulation clock is one of the frame requesters
+
+It votes for frames like anything else, rather than the frame side special-casing pause: the frame
+side asks whether the clock wants time and never learns why.
+
+**The vote is pushed, not read, and an event is what makes that legal.** `Sabric.Engine` cannot
+reference `Sabric.UI`, but the frame side can subscribe to the clock. Polling per frame instead would
+hang the game — a poll only happens during a frame, so a loop that had idled out while paused would
+never see the unpause and never schedule another frame.
+
+**Pause is what has no counterpart**, and flattening it into request shape would invert all four of
+its properties: sticky where a request is one-shot, one authority where a request is a vote among
+many, on by default where frames are off by default, and displayed where requests are plumbing.
+
+## Long gaps are announced, not interpreted
+
+A gap is a stretch of real time with no frames in it: a hidden tab, a slept laptop, a long
+collection, a breakpoint. **Sabric announces one; the game decides what it means.** Sporbits promotes
+it to a real pause, on the grounds that the player is not at the keyboard when a slept machine wakes.
+
+**That makes the engine's job smaller, not larger.** If a gap never reaches the clock, the only case
+the clock ever handles is the ordinary small overrun, which is clamped silently and needs no policy.
+There is no path where it has to decide what to do with ninety seconds of owed time.
+
+**Gap detection belongs to the frame loop** rather than the clock, because "a long time passed in the
+real world" is a real-time fact. The clock never sees the gap, because the loop does not hand it
+over.
+
+## `GameUIBase<TSession>` is the component that is one game
+
+Rendering one is what starts a game and dropping it out of the tree is what ends one — Blazor's
+component lifetime is the entire mechanism, so there is no reset path, nothing to tear down by hand,
+and no state that can survive a round trip through a menu.
+
+A game supplies three things: how to build its session, what being over means, and who to tell. What
+it gets is everything between a browser frame and a tick. Wiring of its own — a camera, input
+sources, keys that do something — goes in an `OnInitialized` override after the base call, by which
+point the session is built and initialised.
+
+**`IsGameOver` is abstract because there is nothing on `GameSessionBase` to read.** Both games have
+an `IsOver` of their own, which is a hint that it might belong further down; that is open.
+
+**The auto-repeat gate belongs to the base**, exposed as `OnKeyPressed`. `keydown` repeats at the OS
+rate and `PressedKeys.Add` returning false is exactly "this is a repeat", so a game writing a key
+toggle gets that for free rather than rediscovering why its toggle flickers.
+
+## Which engine a game runs on is chosen at launch, not at build
+
+Blazor's render modes run the same component tree either in the browser on interpreted WebAssembly or
+on the server in real .NET, and `GameHostPageBase` makes which one a property of how the app was
+started. `/client` and `/server` name a mode outright, so both can be open at once and compared;
+anything else follows a configuration key, which a launch profile sets.
+
+**The motivation is that the interpreter is the binding constraint.** Blazor WASM runs on the Mono
+interpreter unless a publish AOT-compiles it, and AOT costs an edit-compile-play cycle too slow to
+develop a toy game against. The server is real .NET at full speed, and when it is the same machine
+there is no meaningful latency to trade for it.
+
+**The whole component tree moves, not just the engine.** Blazor Server renders on the server too and
+ships DOM diffs, with the client applying patches — it is not "engine there, rendering here". That
+both games' roots already `ShouldRender() => false` with per-view invalidation is what makes this
+viable at all: each frame's batch is the handful of views that actually changed rather than the whole
+tree.
+
+**Both modes have to be registered for either to be choosable.** Registering one and rendering the
+other is a runtime error rather than a build one.
+
+---
+
 # Roads not taken
 
 Recorded so they don't get re-explored from scratch:
@@ -1400,7 +1532,7 @@ vector — currently lives in `Sabric.Engine`, and `KeyboardInputSource` and `Pr
 
 What's wanted: keyboard and mouse going through a Sabric abstraction with `Sabric.UI.BlazorSVG`
 providing the browser implementation, and the abstraction sitting at a general-purpose level —
-`Sabric.UI` perhaps, which currently contains no code at all. Whether `IPlayerInputSource` in its
+`Sabric.UI` perhaps, which now holds `Camera` and `FrameTracker`. Whether `IPlayerInputSource` in its
 present shape is the right abstraction, or just the one the port happened to carry over, is part of
 the question; so is whether "the player is trying to go this way" and "the pointer is here" are the
 same kind of thing.
@@ -1417,6 +1549,31 @@ Related: each game's input effect translates player intent into a push on the wo
 provisional in the source: it is arguably an input concern rather than an engine one, and
 `Sporbits.UI` is an empty project nobody has found a use for.
 
+## The game loop
+
+The design and the layering are settled and built — see [the settled
+section](#the-game-loop--settled-design). What is not:
+
+- **Whether Aether's solver iteration counts should come down at a smaller timestep.** A fixed number
+  of iterations per step means 8× the steps is ~8× the solver work, and some of that ought to be
+  recoverable.
+- **Whether `GameClock.Stepped` or `GameSessionBase.Ticked` is redundant**, given they announce the
+  same instant. Kept for now for the symmetry with the frame side, and because naming only one of
+  them would quietly decide which survives. Not settled by which was written first: `Ticked` sits on
+  the session, and the session does not own time — the clock drives it.
+- **What still subscribes to `Ticked` that meant a frame.** At a high tick rate a subscriber that
+  wanted "once per frame" runs hundreds of times a second for nothing. `Camera` and the stats views
+  have moved to `FrameTracker.Framed`; anything else that turns up is the same bug.
+- **Whether per-tick constants should become per-millisecond.** `AsteroidStreamRule` runs per tick
+  and spawns; the on-screen tick counter changes meaning; anything tuned in ticks rescales.
+- **Whether `IsOver` belongs on `GameSessionBase`.** Both games have one, and `GameUIBase` has to take
+  it as an abstract member for want of anywhere to read it from.
+- **Interpolation between settled states**, which is currently rejected — it is wrong for any
+  discontinuity (a teleport, a respawn, a wrap, an object replaced), each of which would need a
+  per-object "do not interpolate this frame" flag set by the engine and read by the UI, putting a
+  presentation concern into the engine's data model. Deferred rather than ruled out permanently: if
+  the tick rate ever proves unaffordable somewhere it cannot be worked around, this is the lever.
+
 ## Dependency injection
 
 That there is one container and it is the host's is settled. What isn't:
@@ -1432,8 +1589,11 @@ engine currently has a constructor dependency, so registering a session buys onl
 describes.
 
 One lifetime fact already recorded, because it constrains the answer: `AddGameObjectViewResolver`
-registers a singleton holding the root provider, which is right while the app is one WASM client and
-won't be once anything renders per-circuit.
+registers a singleton holding the **root** provider. Sharing the resolver itself is fine at any
+number of circuits — it maps a game object's type to the view registered for it, and those views are
+stateless recipes rather than anything per-game. What the root provider does mean is that nothing
+reached through the resolver can be a scoped service, so a view wanting per-circuit state has nowhere
+to get it from.
 
 ## Session lifecycle: how a space finishes
 

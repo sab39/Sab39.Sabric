@@ -6,7 +6,8 @@
 > asking again.
 
 The code is Sabric's — `Sab39.Sabric.Engine.Aether.AetherGravityEffect` — and the level it falls over
-on is Sporbits' asteroid stream. Read alongside `Docs/WIP/game-loop.md`, which is what exposed this.
+on is Sporbits' asteroid stream. Read alongside the game loop section of `Docs/architecture.md`:
+raising the tick rate is what exposed this.
 
 **Nothing here is agreed.** The options are Claude's, offered in conversation and not chosen; the
 question in [What has to be decided first](#what-has-to-be-decided-first) is genuinely open and
