@@ -74,7 +74,15 @@ public sealed class BrowserFrameDriver : IAsyncDisposable
     /// </remarks>
     public async Task StartAsync()
     {
-        this.module = await this.js.InvokeAsync<IJSObjectReference>("import", ModulePath);
+        try
+        {
+            this.module = await this.js.InvokeAsync<IJSObjectReference>("import", ModulePath);
+        }
+        catch (JSDisconnectedException)
+        {
+            // The browser went away before the loop could start, so there is none to start.
+            return;
+        }
 
         if (this.isDisposed) return;
 
