@@ -63,15 +63,20 @@ public sealed class GameClock(GameSessionBase session)
     public int TickCeiling { get; init; } = 64;
 
     /// <summary>
-    /// The most ticks an <see cref="Advance"/> will run right now: <see cref="TickCeiling"/> while
-    /// the clock is keeping up, and less while it is not. Never below one.
+    /// The most ticks an <see cref="Advance"/> will run right now: <see cref="TickCeiling"/> unless
+    /// ticks cost more than the time they stand for, and less while they do. Never below one.
     /// </summary>
     /// <remarks>
     /// Once the clock is pinned against its limit, the simulation delivered per second of real time
     /// is M*TickMillis / (M*T + R), which tends to TickMillis/T as M grows - so past the first few
     /// ticks a higher limit buys almost no extra simulation speed while making every frame
-    /// proportionally longer. Coming down is nearly free in world time and pays for itself in frame
-    /// rate, which is what makes adapting worth doing rather than a wash.
+    /// proportionally longer. Coming down that far is nearly free in world time and pays for itself
+    /// in frame rate, which is what makes adapting worth doing rather than a wash.
+    ///
+    /// Only while M*T is most of the frame, though. Below that it is R that sets the frame rate, so
+    /// a lower limit gives up simulation speed and gets nothing for it - and a limit small enough
+    /// that ordinary frames overrun it would, if every overrun brought it down, hold itself there for
+    /// good. So a frame that is late for any other reason, however late, never lowers it.
     ///
     /// Halving down and stepping up: an overload is escaped in a handful of frames, where climbing
     /// out one at a time keeps a recovered clock from falling straight back in. A transient hits the
@@ -95,6 +100,15 @@ public sealed class GameClock(GameSessionBase session)
     /// measured, and a fixed one is easier to reason about while doing that.
     /// </remarks>
     public bool IsAdaptive { get; init; } = true;
+
+    /// <summary>
+    /// What ticks are timed with, to tell whether they are what is making frames late.
+    /// </summary>
+    /// <remarks>
+    /// Only ever how long ticks took to run, which decides how many a late frame may have. What the
+    /// time between frames was worth still comes from whoever calls <see cref="Advance"/>.
+    /// </remarks>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
     /// <summary>
     /// How much simulation time is being delivered per unit of the real time asked for, over the last
@@ -216,6 +230,7 @@ public sealed class GameClock(GameSessionBase session)
 
         var limit = MaxTicksPerAdvance;
         var spent = 0;
+        var started = TimeProvider.GetTimestamp();
 
         while (this.owed >= TickMillis && spent < limit)
         {
@@ -230,7 +245,10 @@ public sealed class GameClock(GameSessionBase session)
         var overran = this.owed >= TickMillis;
         if (overran) this.owed = 0;
 
-        Adapt(spent >= limit && overran);
+        Adapt(spent >= limit && overran, realDelta);
+        this.lastSpent = spent;
+        this.lastTickingMillis = TimeProvider.GetElapsedTime(started).TotalMilliseconds;
+
         RecordSpeed(requested, spent * TickMillis);
 
         StepNeeded?.Invoke(this, EventArgs.Empty);
@@ -238,22 +256,42 @@ public sealed class GameClock(GameSessionBase session)
         return ticks;
     }
 
+    // The ticks the previous advance ran, and how long they took: part of the real time that has
+    // passed since, which is what the next advance is handed.
+    private int lastSpent;
+    private double lastTickingMillis;
+
     /// <summary>
     /// Moves <see cref="MaxTicksPerAdvance"/> after an advance, given whether that advance ran out of
-    /// ticks with time still owed.
+    /// ticks with time still owed, and how much real time it was for.
     /// </summary>
     /// <remarks>
-    /// Both conditions together, because either alone is ordinary. Filling the limit exactly is what
-    /// catching up through a transient looks like, and time is never discarded without the limit
-    /// having been reached. Only the pair means the limit is what stopped the clock keeping up.
+    /// Running out of ticks only says a frame was late. It takes <see cref="IsOverloaded"/> as well
+    /// to say that fewer ticks would help.
     /// </remarks>
-    private void Adapt(bool wasCapped)
+    private void Adapt(bool wasCapped, long realDelta)
     {
         if (!IsAdaptive) return;
 
-        MaxTicksPerAdvance = wasCapped
+        MaxTicksPerAdvance = wasCapped && IsOverloaded(realDelta)
             ? int.Max(1, MaxTicksPerAdvance / 2)
             : int.Min(TickCeiling, MaxTicksPerAdvance + 1);
+    }
+
+    /// <summary>
+    /// Whether the last <paramref name="realDelta"/> milliseconds went mostly on ticks that cost more
+    /// real time than they were worth.
+    /// </summary>
+    /// <remarks>
+    /// Cost alone, because a tick that costs less than it is worth can always be caught up with, at
+    /// some frame rate. And most of the frame, because otherwise it is something other than ticks
+    /// that fewer of them would leave just as slow.
+    /// </remarks>
+    private bool IsOverloaded(long realDelta)
+    {
+        var worthMillis = this.lastSpent * TickMillis / TimeScale;
+
+        return this.lastSpent > 0 && this.lastTickingMillis > worthMillis && this.lastTickingMillis * 2 > realDelta;
     }
 
     /// <remarks>

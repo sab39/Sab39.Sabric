@@ -34,9 +34,10 @@ factor is largely accidental rather than intrinsic to the algorithm.
 **`ApplyForce` is the call most worth counting.** It reaches Aether's body and touches its sleep
 state, and there are currently two of them per pair.
 
-**`MaxTicksPerAdvance` is 100, which amplifies the collapse.** A slow frame is allowed to spend 200ms
-of simulation before the ceiling discards the rest, so a frame that is already late runs a great deal
-of gravity before giving up. Anyone measuring here should know the ceiling is in the loop.
+**`MaxTicksPerAdvance` is in the loop, and moves.** It starts at 64 ticks, so a frame that is already
+late can run a great deal of gravity before the rest is discarded, and halves for as long as ticks
+cost more than the time they stand for and are most of the frame. Anyone measuring here should hold it
+still with `GameClock.IsAdaptive`.
 
 ## What has to be decided first
 

@@ -6,8 +6,9 @@
 @* First, and called out when it slips, because it is the only figure here that says a slowdown is
    happening. A game drawing less often while the world keeps time is fine; one drawing smoothly
    while the world runs at a third speed is not; and the frame rate below cannot tell those apart.
-   The ceiling comes with it because a ceiling that has quietly halved its way down is the thing
-   that did it, and inferring that from the tick count is exactly what this is meant to save. *@
+   The ceiling comes with it because it says why: one that has halved its way down means ticks cost
+   more than the time they stand for, and one that hasn't means something else is making frames
+   late. *@
 @{
     var speed = Tracker.Clock.SimulationSpeed;
 }
