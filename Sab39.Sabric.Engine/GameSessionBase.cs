@@ -28,6 +28,22 @@ public abstract class GameSessionBase
     }
 
     /// <summary>
+    /// Picks up from partway through a playthrough, as if it had already run this many ticks over
+    /// this much time: for an <see cref="OnInit"/> override that restores a saved one.
+    /// </summary>
+    /// <remarks>
+    /// Whatever drives the session starts its timestamps from zero again, as for a new one, so the
+    /// first tick is worth its whole stamp rather than nothing, just as it would have been had the
+    /// playthrough never stopped.
+    /// </remarks>
+    protected void Resume(int ticks, long totalMillis)
+    {
+        Ticks = ticks;
+        FirstTickStamp = -totalMillis;
+        LastTickStamp = 0;
+    }
+
+    /// <summary>
     /// Raised once per tick, after the tick has been fully applied.
     /// </summary>
     /// <remarks>
